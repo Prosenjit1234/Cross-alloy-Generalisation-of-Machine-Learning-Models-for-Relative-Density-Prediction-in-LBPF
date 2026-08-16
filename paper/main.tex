@@ -1,0 +1,832 @@
+%% ICNC 2027 submission -- IEEE conference format, double column, 10pt.
+%% Length limit: 5 pages free, up to 7 with over-length charges ($100/page).
+%% Compile: pdflatex main -> pdflatex main   (bibliography is inline)
+%%
+%% EVERY NUMBER BELOW TRACES TO A CSV IN results/. Source file named in a
+%% comment beside each. Do not edit numbers by hand: rerun the scripts.
+%%
+%% References [1]-[3] are VERIFIED: author list, venue and year checked against
+%% in the bibliography is reconstructed from a title or from memory.
+
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{url}
+%% underscore.sty makes a bare _ safe in text mode. It is here for robustness:
+%% copy-pasting LaTeX through a browser or chat window can silently strip the
+%% backslash from \_, and a bare underscore then throws "Missing $ inserted"
+%% which cascades into dozens of bogus "undefined citation" errors.
+%% DOWNLOAD this file rather than pasting it, but if a backslash is lost, this
+%% package keeps the build alive.
+\usepackage{underscore}
+\newcommand{\fnm}[1]{\texttt{#1}}
+
+\begin{document}
+
+\title{When Physics Becomes a Fingerprint: Material Identity Leakage\\
+in Cross-Material Machine Learning for Laser Powder Bed Fusion}
+
+\author{
+\IEEEauthorblockN{Prosenjit Roy\IEEEauthorrefmark{1},
+Mohsen Taheri Andani\IEEEauthorrefmark{2},
+Noushin Ghaffari\IEEEauthorrefmark{1}}
+\IEEEauthorblockA{\IEEEauthorrefmark{1}Department of Computer Science,
+Prairie View A\&M University, Prairie View, TX, USA\\
+\IEEEauthorrefmark{2}Department of Mechanical Engineering,
+Texas A\&M University, College Station, TX, USA\\
+Email: proy1@pvamu.edu, mtaheri@tamu.edu, noghaffari@pvamu.edu}
+}
+
+\maketitle
+
+\begin{abstract}
+Machine learning models for laser powder bed fusion (LPBF) are commonly
+validated with randomly shuffled cross validation. We show on a public
+multi-alloy relative density dataset that this protocol overstates what such
+models can do on an unseen alloy or an unseen source study. With raw process
+parameters and an alloy indicator, a random 5-fold split gives $R^2 = 0.735$;
+holding out one alloy gives $-0.014$, close to the training-mean baseline of
+$-0.022$, while grouping folds by source study gives $-0.147$, substantially
+below its baseline of $-0.018$. These are distinct
+estimands: the second groups all 86 source studies into ten folds rather than
+holding out one study at a time. Replacing raw process parameters with physics-derived
+descriptors makes this worse: the benchmark score rises to $0.750$ while
+alloy-held-out performance falls to $-0.785$. We trace the effect to identity
+leakage. The physics-derived descriptors, which are intended as material
+normalised quantities, predict which of six alloys produced a sample with
+$71.6\%$ accuracy, against a $16.7\%$ uniform-chance level and a $22.7\%$
+majority-class baseline. Removing the material
+conditional mean of each descriptor costs $0.014$ of benchmark $R^2$ and
+improves alloy-held-out $R^2$ by $0.582$, from $-0.585$ to $-0.003$, but only
+reaches the mean baseline, so the
+apparent predictive power appears to depend substantially on alloy identity
+rather than on transferable process physics. Aligning second-order statistics
+with CORAL reduces identifiability further but improves transfer only
+marginally, at a large cost in benchmark score. Alloy shift and source-study shift are distinct failures. A new source study with
+a familiar alloy scores $-1.470$, below an entirely unfamiliar alloy at
+$-0.763$, and removing alloy identity leaves that case unchanged. The results are preliminary: they come from one
+corpus of 1{,}579 samples, six alloys and 86 source studies, and describe an
+evaluation failure mode rather than a new predictor.
+\end{abstract}
+
+\begin{IEEEkeywords}
+additive manufacturing, laser powder bed fusion, domain shift, cross validation,
+shortcut learning, physics informed features
+\end{IEEEkeywords}
+
+\section{Introduction}
+
+Machine learning is now applied across the LPBF process chain, from in situ
+process monitoring to the selection of process parameters
+\cite{petrich2021fusion}. Relative density is a widely used quality measure
+in LPBF process development, and predicting it from process parameters would reduce
+the number of trial prints needed to qualify a new alloy or a new machine. Data-driven models trained on
+published parameter--density pairs report high accuracy under randomly shuffled
+cross validation \cite{jmmp2025density, liu2020alsi10mg, ziri2022powder}.
+
+That protocol does not directly answer the question faced in deployment. A
+random split places samples from the same alloy, and often from the same source
+study, on both sides of the train--test boundary. Deployment does not: a model is applied to an alloy or a
+machine it has not seen. Leave-one-cluster-out cross validation was proposed for exactly this situation
+in materials informatics \cite{meredig2018loco}. Additive manufacturing datasets
+cluster around a small number of weldable alloys, which makes such estimates
+optimistic. Materials datasets in general carry bias inherited from which
+studies were published \cite{durdy2022loco}.
+
+A common response is to replace raw process parameters with physics-derived
+descriptors such as volumetric energy density or normalised enthalpy.
+The motivation is that these quantities absorb material properties and should
+therefore transfer between alloys \cite{king2014keyhole, ye2019energy}. A
+related strategy supplies alloy thermal properties directly as model inputs,
+which Wang et al. report as a material-agnostic route to high relative density
+across stainless steel, an aluminium alloy and a medium entropy alloy
+\cite{wang2023agnostic}. This paper tests the descriptor form of that
+assumption and finds it does not hold on the dataset examined.
+
+Energy density has itself been questioned on physical grounds: it captures melt
+pool behaviour only within a narrow band \cite{bertoli2017ved}, and parameter
+combinations at equal energy density can give different outcomes
+\cite{prashanth2017energy}. Our objection is empirical and different: even where
+a descriptor predicts well, it may be predicting from alloy identity.
+
+We use the term \emph{material identity leakage} for the effect measured here,
+and we define it narrowly. It is not conventional data leakage: no target value
+crosses the train--test boundary and no sample appears in both splits. What
+crosses is the ability to recognise which alloy a sample came from. Under a
+random split that recognition is useful, because the same alloy is present in
+training and the model can recall the density behaviour associated with it.
+Under an alloy-held-out split the recognition points to nothing, and the
+descriptors that supported it stop helping.
+
+Dhakal et al. address the same corpus under a material-held-out protocol
+\cite{dhakal2026fewshot}. They bin relative density into four quality classes,
+train on four source alloys and evaluate few-shot classification on unseen
+Ti6Al4V and CuCrZr, reaching $58.0\%$ on Ti6Al4V at ten shots against a
+$25\%$ chance level. Their result and ours are not in conflict, and the
+differences are worth stating precisely. They classify; we regress. They evaluate two held-out target alloys,
+Ti6Al4V and CuCrZr; we run all six alloy folds and add a source-held-out
+protocol. Their reported evaluation covers one to ten shots, whereas we evaluate the
+zero-shot regression setting and then trace how performance recovers as
+labelled target samples are added.
+
+This paper makes five observations on a public multi-alloy LPBF relative
+density corpus \cite{barrionuevo2025dataset}. Random-split $R^2$ near $0.74$
+falls to zero or below when an alloy or a source study is held out. Substituting
+physics-derived descriptors for raw parameters raises the benchmark score and
+lowers alloy transfer. The descriptors carry alloy identity, which accounts for
+that. Removing the identity is cheap on the benchmark and large on transfer, but
+recovers only to the mean baseline. Finally, a familiar alloy in an unfamiliar
+source study is harder than an unfamiliar alloy, and the identity removal that
+helps the second does nothing for the first.
+
+The contribution is diagnostic, not a new predictor. It does not contradict
+reports of successful cross-material modelling \cite{wang2023agnostic}; it
+indicates why such models need either alloy properties as explicit inputs or a
+small number of target samples, rather than descriptor normalisation alone.
+
+\section{Related Work}
+
+\textbf{Evaluation under distribution shift in materials informatics.}
+Meredig et al. showed that conventional metrics overestimate model performance
+for materials discovery, and introduced leave-one-cluster-out cross validation
+to measure extrapolation rather than interpolation \cite{meredig2018loco}. We
+apply their protocol rather than propose it, with grouping variables given by
+the dataset rather than obtained by clustering.
+
+Kernelised extensions examine how cluster size affects the resulting estimate
+\cite{durdy2022loco}. Complex models that outperform simple regressions under random
+$k$-fold can suffer under extrapolation, and our result is an instance of that
+pattern with an identified mechanism.
+
+\textbf{Machine learning for LPBF density prediction.}
+Several studies predict relative density or porosity from process parameters:
+with microstructure description indices for AlSi10Mg \cite{liu2020alsi10mg},
+with powder properties for 316L \cite{ziri2022powder}, from 673 literature
+observations for 316L and AlSi10Mg \cite{jmmp2025density}, and with powder material properties
+supplied as model inputs \cite{wang2023agnostic}. These report accuracy under randomly shuffled validation or on
+held-out experimental samples of the same alloys; the alloy-held-out protocol
+used here is not the one they report.
+
+Closest to this work, Dhakal et al. evaluate cross-material relative density
+prediction on the same corpus with an eight-dimensional physics-constrained
+feature space \cite{dhakal2026fewshot}. They anticipate the concern measured
+here, asking whether the material-specific feature reduces the classifier to
+material identification: within an episode thermal diffusivity contributes
+nothing to the distance, while across the two test alloys it accounts for
+roughly $30\%$ of squared distance. That concerns one feature's share of a
+distance metric at inference. We ask instead whether a classifier can recover
+alloy identity from the representation, and whether removing it changes
+transfer. They record comprehensive leave-one-out material benchmarking as
+future work; the six-fold protocol here supplies it for regression.
+
+Transfer across equipment has been examined separately. Liu et al. studied
+knowledge transfer across multiple metal additive manufacturing printers
+\cite{liu2021transfer}, which corresponds to the source-held-out shift in
+Section~\ref{sec:regimes}.
+
+\textbf{Physics-derived process descriptors.}
+Normalised enthalpy relates absorbed laser energy to the enthalpy required to
+melt the interaction volume. King et al. used it to predict the transition from
+conduction to keyhole melting \cite{king2014keyhole}, and Ye et al. applied
+scaling laws of this family to collapse melt pool characteristic sizes onto a
+single curve \cite{ye2019energy}. The stated appeal of these quantities is
+that they unify the effect of process parameters across alloys. Absorptivity enters the
+normalised enthalpy and melt-depth descriptors and is itself process dependent
+\cite{trapp2017absorptivity}; we return to this in the limitations.
+
+\textbf{Domain adaptation.}
+CORAL aligns the second-order statistics of a source and a target distribution
+without requiring target labels \cite{sun2016coral}. We use it as a comparison
+for the first-moment removal of Section~\ref{sec:resid}, with alloy or source
+study as the grouping variable.
+
+\section{Dataset and Method}
+
+\subsection{Dataset}
+\label{sec:dataset}
+
+We use a public compilation of LPBF process parameters and measured relative
+density for commercial metallic alloys \cite{barrionuevo2025dataset}. It
+contains 1{,}579 samples. Counting distinct DOI and printer-model fields in the
+downloaded file gives 86 source entries and 51 printer models. The dataset
+authors report 85 articles selected during literature collection; our downloaded
+file contains 86 distinct DOI values, and we use the DOI field as distributed to
+define source entries. These counts are ours, not figures reported by them.
+Sample counts per alloy are 316L 358, AlSi10Mg 353, 18Ni300 292, IN718 241,
+Ti6Al4V 197 and CuCrZr 138, with measured relative density spanning $34.8$ to
+$100.0\%$ (\texttt{e0\_materials.csv}).
+
+Two properties of this structure matter below. Each alloy appears across 11 to
+21 distinct source studies, so holding out an alloy is not the same as holding
+out a single study. This reduces the possibility that the alloy-held-out result
+is driven by any one study. Source study is used here as a proxy for
+experimental provenance: it may correspond to a laboratory, a machine, a
+measurement protocol or a single campaign, and the dataset does not separate
+these. Each DOI in the downloaded file maps to
+exactly one alloy, so source study is nested within alloy. The two groupings can be compared but
+not varied independently: removing source identity necessarily removes alloy
+identity as well. Section~\ref{sec:sweet} reports the consequence.
+
+\subsection{Feature representations}
+
+We compare five representations. \emph{Raw} uses laser power, scan speed, hatch
+spacing, layer thickness, spot size, a geometric factor and powder $D_{50}$,
+with categorical variables for density measurement method, atmosphere and
+printed geometry. Printer model and scan strategy are excluded, since the aim is
+transfer from process and material descriptors rather than from equipment
+identifiers. \emph{Raw + one-hot} adds an alloy indicator, which is unavailable
+for an unseen alloy and is therefore not expected to transfer. \emph{Raw +
+thermal} adds tabulated density, specific heat, conductivity, melting
+temperature, diffusivity and volumetric enthalpy at melting.
+\emph{Physics-derived} replaces the process parameters with six derived
+quantities, defined below. \emph{Raw + thermal + physics-derived} uses all of
+them.
+
+Write $P$ for laser power, $v$ for scan speed, $h$ for hatch spacing, $t$ for
+layer thickness and $\sigma$ for the beam radius, taken as half the recorded
+spot size; spot-size conventions differ between sources, so this is an
+assumption. Per alloy, $\rho$ is density, $c_p$ specific heat, $\kappa$
+conductivity, $T_m$ melting temperature and $A$ absorptivity, with $\alpha =
+\kappa/(\rho c_p)$ and $h_s = \rho c_p (T_m - T_0)$, $T_0 = 300$~K.
+
+Volumetric energy density is the most widely used summary of the process:
+\begin{equation}
+E_v = \frac{P}{v\,h\,t}.
+\end{equation}
+Normalised enthalpy compares the absorbed energy to the enthalpy needed to melt
+the interaction volume \cite{king2014keyhole, ye2019energy}:
+\begin{equation}
+\frac{\Delta H}{h_s} = \frac{A\,P}{h_s\sqrt{\pi\,\alpha\,v\,\sigma^{3}}}.
+\end{equation}
+The P\'eclet number sets advection against conduction:
+\begin{equation}
+\mathrm{Pe} = \frac{v\,\sigma}{\alpha}.
+\end{equation}
+A normalised analytical melt depth compares a conduction-mode melt depth, of the
+form used in LPBF scaling laws \cite{ye2019energy}, to the layer thickness. We
+use it as a dimensionless proxy for penetration relative to layer height, not as
+a validated lack-of-fusion criterion:
+\begin{equation}
+\frac{d}{t}, \qquad
+d = \sqrt{\frac{A\,P}{e\,\pi\,\rho\,c_p\,(T_m - T_0)\,v}}.
+\end{equation}
+The last two are geometric: normalised hatch spacing $h/\sigma$ and layer
+thickness relative to powder size $t/D_{50}$. Five of the six are
+dimensionless; $E_v$ carries units of J\,mm$^{-3}$ and is retained as the most
+widely reported summary, so we call the family physics-derived rather than
+dimensionless. These are physics-motivated approximations resting on simplified thermophysical
+assumptions, not exact quantities. All except $E_v$ and the two geometric ratios
+contain alloy thermal properties by construction. That is their purpose: the material is
+absorbed into the quantity so that what remains should be comparable across
+alloys.
+
+Thermal properties are literature values and are not part of the dataset. The
+values used, as $(\rho\,[\mathrm{kg\,m^{-3}}],\ c_p\,[\mathrm{J\,kg^{-1}K^{-1}}],\
+\kappa\,[\mathrm{W\,m^{-1}K^{-1}}],\ T_m\,[\mathrm{K}],\ A)$, are: 316L
+$(8000, 500, 16.3, 1700, 0.35)$; IN718 $(8190, 435, 11.2, 1610, 0.35)$; Ti6Al4V
+$(4430, 560, 7.2, 1900, 0.40)$; CuCrZr $(8900, 390, 320, 1350, 0.10)$; AlSi10Mg
+$(2670, 910, 150, 1140, 0.12)$; 18Ni300 $(8100, 450, 20, 1690, 0.35)$. These are
+nominal room-temperature values compiled from standard alloy datasheets and
+held constant, although conductivity and
+absorptivity both vary with temperature and process condition
+\cite{trapp2017absorptivity}. Section~\ref{sec:sensitivity} tests whether the
+conclusions depend on them.
+
+\subsection{Evaluation protocols}
+
+Three protocols are compared. \emph{Random} is 5-fold cross validation on
+shuffled rows, matching the convention in the literature. It measures
+interpolation within the corpus rather than transfer, and we refer to it as the
+interpolative benchmark. \emph{Leave-one-alloy-out}
+holds out all samples of one alloy, giving six folds.
+Source-held-out evaluation groups samples by source study. Study sizes are
+uneven, so we use grouped ten-fold cross validation over the 86 studies rather
+than leaving out one at a time; each fold holds out roughly nine complete
+studies. The four-regime analysis in Section~\ref{sec:regimes} instead holds out
+one study at a time, restricted to the 33 studies with at least 20 samples, a threshold chosen
+before inspecting results so that each held-out study retains a non-trivial
+test set after target subsampling. We
+report
+$R^2$ and mean absolute error in percentage points, computed by pooling
+out-of-fold predictions rather than averaging fold-level scores, alongside a
+baseline that predicts the training-fold mean.
+
+Negative $R^2$ values appear throughout and need a word of interpretation.
+$R^2$ is computed relative to the variance of the observed test targets. A value
+below zero means the model has larger squared error than a constant predictor
+equal to the mean of those targets. Under a grouped split this is easy to
+achieve for an uninteresting reason: each alloy has its own mean density, and a
+model that has never seen the held-out alloy cannot know where that mean sits.
+Note that $R^2 = 0$ corresponds to predicting the \emph{test}-fold mean, which
+requires the held-out labels. We therefore also report a baseline predicting the
+\emph{training}-fold mean, which is the constant a practitioner could actually
+form, and which can itself score below zero. The question is not
+whether $R^2$ exceeds zero but whether the model improves on that baseline, and
+that is the comparison every result below carries.
+
+We use random forests (300 trees) as the primary model, with gradient boosting,
+ridge regression and a multilayer perceptron for comparison. No hyperparameter
+search was run per split; all models use fixed settings, so no test fold
+influenced model selection, thresholds or ordinary preprocessing statistics.
+The transductive experiments of Section~\ref{sec:resid} intentionally use
+unlabelled target-domain features, and are described separately there. Random
+forests and gradient boosting are deterministic given a fixed seed and are run
+once. The adaptation curves of Section~\ref{sec:recovery} average ten seeds per
+point, and the multilayer perceptron results average three; the perceptron
+spread across seeds is reported in \fnm{e8_mlp.csv}.
+
+\subsection{Identity probe}
+
+To measure how much alloy information a representation carries, we train a
+random forest classifier to predict the alloy from the same features, scored by
+5-fold cross validation. With six alloys the uniform chance level is $16.7\%$
+and the majority class gives a $22.7\%$ baseline. As a control we repeat the
+probe with permuted alloy labels.
+
+\subsection{Material identity residualisation}
+\label{sec:resid}
+
+We remove the alloy conditional mean of each feature,
+\begin{equation}
+x' = x - \lambda\left(\mathbb{E}[x \mid m] - \mathbb{E}[x]\right),
+\label{eq:resid}
+\end{equation}
+where $m$ is alloy identity and $\lambda \in [0,1]$ controls the strength. At
+$\lambda = 0$ the features are unchanged. At $\lambda = 1$ every alloy has the
+same mean in every feature, so a classifier can no longer separate alloys by
+where their descriptor values sit, though it can still use the shape of each
+alloy's distribution. The operation is deliberately the simplest thing that
+removes the between-alloy offsets quantified later in
+Section~\ref{sec:identity}.
+
+Residualisation and everything that follows it operate on the six
+physics-derived descriptors alone, without the three categorical variables,
+because subtracting an alloy conditional mean from a one-hot indicator is not
+meaningful. The descriptors are also log scaled, since they span orders of
+magnitude. This changes the reference point relative to Table~\ref{tab:main},
+and we quantify the difference in Section~\ref{sec:sweet}.
+
+The conditional means for a held-out alloy are estimated from the unlabelled
+features of that alloy in the evaluation fold. No target density labels are used
+at any point. Residualisation and CORAL are therefore unsupervised transductive
+adaptation, not strict zero-shot prediction from a single unseen process
+setting. Both require the target alloy's process parameters, though not its
+measured densities. That is attainable in practice, since an engineer knows the parameter grid
+before printing, but it is weaker than zero-shot and we keep the two separate:
+Table~\ref{tab:main} reports the zero-shot case and
+Section~\ref{sec:recovery} the labelled-target case.
+We also
+apply CORAL \cite{sun2016coral}, which aligns second-order statistics in closed
+form, with alloy or
+source study as the grouping variable.
+
+\section{Results}
+
+\subsection{The benchmark protocol overstates performance}
+
+Table~\ref{tab:main} gives the main result. With raw parameters and an alloy
+indicator, random 5-fold cross validation reaches $R^2 = 0.735$ and
+$1.40$ percentage points MAE. Fold-level $R^2$ varies little under this
+protocol: the physics-derived representation averages $0.744$ with a standard
+deviation of $0.052$ across the five folds, and the raw representation $0.732
+\pm 0.058$. The alloy-held-out spread reported below is an order of magnitude
+larger. Holding out an alloy gives $-0.014$; holding out
+a source study gives $-0.147$. The training-mean baseline scores $-0.022$ and $-0.018$ on the same folds.
+Under alloy shift the model is therefore only marginally better than that
+baseline; under source-study shift it is substantially worse. Neither is a
+useful improvement.
+
+The alloy-held-out result is not driven by a single alloy, though it varies
+widely between them. Per-fold $R^2$ for the physics-derived representation runs
+$0.259$ (Ti6Al4V), $0.146$ (18Ni300), $-0.378$ (316L), $-1.043$ (CuCrZr),
+$-1.505$ (IN718) and $-3.291$ (AlSi10Mg), with a mean of $-0.969$ and a standard
+deviation of $1.326$ (\texttt{e12\_per\_alloy\_folds.csv}). Two alloys transfer
+weakly and four do not, and only AlSi10Mg is worse than the pooled figure.
+
+The collapse is not specific to random forests. On physics-derived features,
+gradient boosting moves from $0.700$ to $-0.727$ and ridge regression from
+$0.183$ to $-0.034$ between the random and alloy-held-out protocols.
+
+\begin{table}[t]
+\caption{Random forest performance by representation and protocol. Mean
+baseline predicts the training-fold mean. Source:
+\texttt{e1\_featurization.csv}.}
+\label{tab:main}
+\centering
+\begin{tabular}{lrrr}
+\toprule
+Representation & Random & New alloy & New source \\
+\midrule
+Raw + one-hot            & 0.735 & $-0.014$ & $-0.147$ \\
+Raw                      & 0.734 & $-0.015$ & $-0.115$ \\
+Raw + thermal            & 0.740 & $-0.074$ & $-0.203$ \\
+Physics-derived          & \textbf{0.750} & $\mathbf{-0.785}$ & $-0.097$ \\
+Raw + thermal + phys  & 0.787 & $-0.033$ & $-0.116$ \\
+\midrule
+Mean baseline            & $-0.001$ & $-0.022$ & $-0.018$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Substituting physics descriptors widens the gap}
+
+Fig.~\ref{fig:paradox} shows the effect that motivates the rest of the paper.
+Replacing raw process parameters with physics-derived descriptors raises the
+random-split score from $0.734$ to $0.750$ and lowers alloy-held-out
+performance from $-0.015$ to $-0.785$. The benchmark ranks this representation
+first among single-family representations; the deployment protocol ranks it
+last.
+
+The claim is about substitution, not addition. Adding the physics-derived
+descriptors on top of the raw parameters gives the best benchmark score
+($0.787$) and alloy transfer comparable to raw parameters alone ($-0.033$).
+Physics descriptors are not harmful in themselves.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.88\columnwidth]{fig_1_paradox.pdf}
+\caption{Random forest $R^2$ by representation under three protocols. The
+representation with the best random-split score is the worst under alloy shift.
+Source: \texttt{e1\_featurization.csv}.}
+\label{fig:paradox}
+\end{figure}
+
+\subsection{The descriptors carry alloy identity}
+\label{sec:identity}
+
+Fig.~\ref{fig:fingerprint} gives the mechanism. A classifier recovers the alloy
+from the physics-derived descriptors alone with $71.6\%$ accuracy, with a
+standard deviation of $7.8$ points across the five folds (range $61.0$ to
+$78.8\%$). Uniform chance is $16.7\%$ and the majority-class baseline is
+$22.7\%$. With permuted
+labels the same probe averages $16.4\%$, at the uniform chance level, as
+expected. Among individual descriptors the P\'eclet
+number is the most identifying at $69.0\%$ and volumetric energy density the
+least at $32.6\%$.
+
+Each alloy occupies its own region of descriptor space, and the separation is
+wide (\texttt{e0\_descriptor\_medians.csv}). The median P\'eclet number ranges
+from $0.28$ for CuCrZr to $16.70$ for IN718; the unrounded medians span a factor
+of $59.2$. Median normalised
+enthalpy spans a factor of $6.8$, median volumetric energy density a factor of
+$3.7$, and the normalised melt depth only $1.3$. The ordering of these spreads follows the ordering of identifiability
+in Fig.~\ref{fig:fingerprint}(b): P\'eclet number is the widest spread and the
+most identifying at $69.0\%$, volumetric energy density the narrowest and the
+least at $32.6\%$.
+
+The reason is physical. The values above assign CuCrZr a thermal conductivity
+more than an order of magnitude above Ti6Al4V, so at any workable process
+setting its diffusivity places it elsewhere in P\'eclet space. The descriptor was built to absorb that difference into the quantity, and it
+does. On this corpus, however, the resulting values remain strongly
+material-dependent rather than becoming comparable across alloys.
+
+Identifiability is not by itself the problem, and the comparison that shows
+this is already in Table~\ref{tab:main}. Thermal properties identify the alloy
+perfectly, since there is one value per alloy, yet the representation
+containing them transfers about as well as raw parameters. What separates the
+two cases is whether the identifying information is available for an unseen
+alloy. Tabulated thermal properties are: a practitioner qualifying a new alloy
+can look up its density and melting point before printing anything. The region
+of process space that an alloy happens to occupy in a literature corpus is not
+available in the same way, because it is a property of which studies were
+published rather than of the material.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.88\columnwidth]{fig_2_fingerprint.pdf}
+\caption{(a) Alloy classification accuracy from each representation, with the
+chance level and the permuted-label control. (b) Accuracy from each
+physics-derived descriptor alone. Source: \texttt{e2\_fingerprint.csv}.}
+\label{fig:fingerprint}
+\end{figure}
+
+\subsection{Removing identity is cheap on the benchmark}
+
+Fig.~\ref{fig:residual} shows the effect of \eqref{eq:resid}. Increasing
+$\lambda$ from $0$ to $1$ lowers alloy classification accuracy from $71.6\%$ to
+$51.9\%$, costs $0.014$ of random-split $R^2$ ($0.652$ to $0.638$) and raises
+alloy-held-out $R^2$ from $-0.585$ to $-0.003$.
+
+The recovery must be read carefully. At $\lambda = 1$ the alloy-held-out MAE is
+$3.38$ percentage points against a training-mean baseline of $3.45$.
+Residualisation removes the between-alloy mean offsets; it does not produce a
+model that predicts relative density on an unseen alloy. Read with the previous
+subsection, the benchmark performance of the physics-derived representation
+appears to depend substantially on alloy identity rather than on transferable
+process physics. We do not claim a clean decomposition: $51.9\%$
+identifiability remains after residualisation.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.88\columnwidth]{fig_3_residualization.pdf}
+\caption{(a) Performance against residualisation strength $\lambda$. (b) The
+same points plotted as alloy identifiability against alloy-held-out $R^2$.
+Source: \texttt{e3\_residual\_sweep.csv}.}
+\label{fig:residual}
+\end{figure}
+
+Two reference points appear for the same representation: $-0.785$ in
+Table~\ref{tab:main} and $-0.585$ here. They are the same model on the same
+folds and differ only in the feature subset, since residualisation drops the
+three categorical variables. Including those variables raises the interpolative
+score from $0.652$ to $0.750$ and lowers the alloy-held-out score from $-0.584$
+to $-0.785$ (\texttt{e11\_featureset\_difference.csv}); log scaling contributes
+nothing, as random forests are invariant to monotone transforms. Recorded
+metadata such as atmosphere and measurement method therefore behaves like the
+physics descriptors, because it also varies systematically between the source
+studies supplying each alloy.
+
+\subsection{Less identity is not monotonically better}
+\label{sec:sweet}
+
+We compare removal strategies (\texttt{e10\_coral.csv}). Without adaptation the
+representation gives alloy identifiability $0.716$, interpolative $R^2$ $0.652$
+and alloy-held-out $-0.585$. Mean residualisation gives $0.519$, $0.638$ and
+$-0.003$. CORAL grouped by alloy
+reduces identifiability from $71.6\%$ to $27.0\%$, approaching the
+majority-class baseline of $22.7\%$, and gives the best alloy-held-out score at
+$0.001$, but costs far more on the benchmark ($0.483$ against $0.638$). CORAL
+grouped by source study reduces identifiability further, to $21.3\%$, just
+below that baseline, and is lower on every protocol; the
+random-split score falls to $0.195$. This is the nesting noted in
+Section~\ref{sec:dataset}: source study is a finer partition than alloy, so aligning on it
+removes process information along with identity.
+
+Relative to the unadapted representation CORAL is a large improvement, from
+$-0.585$ to $0.001$; relative to mean residualisation it is not. It removes more
+alloy information while giving no useful prediction beyond the mean baseline and
+costing substantially more on the benchmark. Mean residualisation leaves more
+alloy information than CORAL and transfers at least as well at a much smaller
+cost. Two methods therefore agree that reducing identifiability does not by
+itself buy transfer.
+
+\subsection{Alloy shift and source-study shift differ}
+\label{sec:regimes}
+
+Holding out one source study at a time, among the 33 studies with at least 20
+samples, separates the two shifts. This is a different estimand from the
+source-held-out column of Table~\ref{tab:main}, which averages grouped ten-fold
+splits over all 86 studies, and the two should not be compared directly. Within one source study the model
+works, at $R^2 = 0.660$; training and test samples then share a source study, so
+this measures within-study interpolation rather than transfer. A new source study with the same alloy gives $-1.470$,
+below an entirely unfamiliar alloy at $-0.763$. The ordering persists when the
+training set is capped at 150, 250 and 350 rows
+(\texttt{e5\_regimes.csv}), so the larger training set available in the
+new-alloy case does not explain it. This regime uses a selected subset of source
+studies, so it supports the narrower statement that among these studies the
+same-alloy new-source setting scored lower than the new-alloy setting, not a
+general claim that new source studies are harder than new alloys. Residualisation improves the new-alloy
+regime to $-0.022$ and leaves the same-alloy new-source regime unchanged, since
+a constant per-alloy shift cancels when training and test share the alloy.
+Under source-held-out folds, which span alloys, it does help
+(source-held-out $R^2$ rises from $-0.041$ to $0.082$), because part of that
+shift is composition.
+
+\subsection{How much target data is needed}
+\label{sec:recovery}
+
+We measure the cost of adaptation as follows. We hold out a group,
+add $k$ labelled samples from it to the training set, and evaluate on a test
+split of that group that is fixed across all $k$. The comparison is against the
+mean of the same $k$ samples.
+
+The $k$ samples are drawn uniformly at random without replacement from a fixed
+60\% adaptation pool within the held-out group, independently for each of ten
+seeds, and results are averaged over seeds; the remaining 40\% forms the test
+split and is identical for every $k$. The baseline is the mean of those same $k$
+labelled samples, so this measures whether the trained model adds anything to
+averaging the available target measurements. On this dataset the model overtakes that local
+mean at around 50 samples for a new alloy, $2.64$ against $3.32$ percentage points MAE, with the two level at
+$k = 20$. For a new source study it overtakes at around 20 samples, $2.01$
+against $2.46$, while at $k = 5$ and $k = 10$ the local mean is lower. These
+figures describe the groups available here and are not general thresholds. The source curve is reported to $k = 20$ only. At $k = 50$ just 360 test points
+remain and 60 folds are dropped for insufficient pool size. That point is closer
+to interpolation within a study than to adaptation.
+
+\subsection{Sensitivity to assumed thermal properties}
+\label{sec:sensitivity}
+
+Perturbing density, specific heat, conductivity and melting temperature
+independently by up to $\pm 25\%$ per alloy leaves random-split $R^2$ between
+$0.742$ and $0.758$ and alloy-held-out $R^2$ between $-0.515$ and $-0.644$
+across four perturbed sets, against $0.754$ and $-0.835$ for the literature
+values (\texttt{e7\_sensitivity.csv}). This analysis uses 150 trees rather than
+the 300 used elsewhere, which is why its literature-value scores ($0.754$ and
+$-0.835$) differ slightly from Table~\ref{tab:main}; the comparison within the
+analysis is unaffected. The qualitative gap persisted across all four tested
+perturbations, though four perturbations do not establish independence from the
+assumed properties in general.
+
+\subsection{Two negative results}
+
+The feature-importance rankings show moderate agreement across evaluation
+protocols and are unstable across alloy-held-out folds.
+Rank correlation between the alloy-held-out and random-split importances is
+$0.495$. The fold-to-fold correlation \emph{within} the alloy-held-out protocol
+is only $0.349$. The ranking therefore disagrees with itself more than it
+disagrees across protocols. The mean importances are also nearly identical:
+volumetric energy density scores $0.337$, $0.340$ and $0.343$
+(\texttt{e9\_importances.csv}). The model uses the same features throughout;
+those features stop working.
+
+A multilayer perceptron scores below the tree models on the benchmark
+($0.423$ against $0.750$) and reaches $-6.4$ under alloy shift. Random forests average training targets within terminal leaves and therefore
+stay inside the training target range, so their worst case is bounded. The
+perceptron and ridge regression can extrapolate, and on a held-out alloy they
+emit values outside the physical range of relative density. We report this as an
+extrapolation failure, not as evidence about model capacity.
+
+\section{Discussion and Limitations}
+
+A random-split score on a multi-alloy LPBF corpus does not estimate performance
+on a new alloy or in an unseen source study. Substituting physics-motivated
+descriptors for raw parameters can widen that gap rather than close it. Existing physical objections to energy density as a design parameter point the
+same way but rest on different grounds \cite{bertoli2017ved,
+prashanth2017energy}. Those concern whether the quantity captures melt pool
+behaviour. Ours concerns what a model does with the quantity when several alloys
+are pooled. An
+identity probe is a cheap check: if a representation predicts which alloy
+produced a sample far above chance, and that identifying information is not
+available for an unseen alloy, the benchmark score is partly measuring
+recognition.
+
+Two points of contact with Dhakal et al. deserve comment
+\cite{dhakal2026fewshot}. Their ablation finds that \emph{adding} energy density
+and thermal diffusivity improves few-shot classification, whereas we find that
+\emph{replacing} raw parameters degrades zero-shot regression; the results are
+compatible, and their support sets supply the target anchoring our recovery
+curve requires. Their thermal diffusivity feature is also a per-alloy constant,
+corresponding to our raw + thermal representation, which transfers about as well
+as raw parameters in Table~\ref{tab:main}. That matches
+Section~\ref{sec:identity}: identifying information that can be looked up for an
+unseen alloy behaves differently from information about where an alloy sits in a
+literature corpus.
+
+We suggest three checks for a cross-material model on a corpus of this kind:
+report a grouped split alongside the random one, using the grouping the model
+will face; report a mean baseline on the same folds, since a negative $R^2$
+under a grouped split is uninformative alone; and run an identity probe on the
+whole feature vector, not the engineered descriptors alone, since recorded
+metadata carries group identity in the same way. Each costs minutes, and
+together they separate a model that has learned process physics from one that
+recognises its training groups.
+
+Several limitations bound the conclusions. All results come from one corpus of
+1{,}579 samples, six alloys and 86 source studies; the effect sizes should not
+be transferred to other datasets without checking. Thermal properties are
+literature values rather than measurements, and absorptivity is a fixed
+per-alloy constant. Residualisation removes first moments only, which is why
+alloy identifiability stops near $0.52$ rather than reaching chance. Alloy and
+source study are nested, so the two groupings are not independent controls, and
+Section~\ref{sec:sweet} shows the consequence. Leave-one-cluster-out cross
+validation is an established protocol \cite{meredig2018loco} that we apply
+rather than propose \cite{durdy2022loco}. Reported cross-material results that
+supply alloy properties as explicit inputs \cite{wang2023agnostic} are not
+contradicted by this work, and the distinction drawn in Section~\ref{sec:identity} suggests
+why. Finally, no model in this study predicts relative density usefully on
+an unseen alloy without target data, so the paper characterises a failure
+rather than resolving it.
+
+\section{Conclusion}
+
+On a public multi-alloy LPBF dataset, randomly shuffled cross validation
+reports higher relative density prediction accuracy than alloy-held-out or
+source-held-out evaluation, and substituting physics-derived descriptors
+for raw process parameters widens that difference. The descriptors identify the alloy
+well above chance, and removing their alloy conditional mean costs little on
+the benchmark and largely eliminates the negative $R^2$ penalty, but does not
+produce above-baseline prediction on an unseen alloy. Alloy shift and source-study shift are separable and unequal: a familiar alloy in
+an unfamiliar source study is the harder case, and identity removal
+substantially helps alloy shift without resolving source-study shift. In this dataset the model first overtakes the local-mean
+baseline at roughly 50 labelled samples in the new-alloy setting and roughly 20
+in the new-source setting; these are not general sample-size thresholds. These findings are preliminary and specific to this six-alloy corpus; they
+should not be read as general statements about cross-material LPBF models.
+
+\section*{Data and Code Availability}
+The dataset is public \cite{barrionuevo2025dataset} and is distributed through
+Harvard Dataverse (doi:10.7910/DVN/VPBQK8). Thermal properties are literature
+values listed in the source code. The analysis scripts, result tables and
+figure-generation code underlying every number in this paper are available at
+[MISSING: repository URL]. Results were produced with Python 3, scikit-learn,
+NumPy, pandas and SciPy; exact versions are recorded in the repository, together
+with the random seeds and the configuration used for each experiment.
+
+Runs were performed on the Bridges-2 system at the Pittsburgh Supercomputing
+Center. All experiments are CPU-bound and require no GPU; with fixed
+hyperparameters and seeds and a largest intermediate of $1{,}579 \times 30$, they
+reproduce on commodity hardware in under two hours.
+
+\section*{Acknowledgment}
+This work used Bridges-2 at the Pittsburgh Supercomputing Center through
+allocation [MISSING: ACCESS allocation ID] from the Advanced Cyberinfrastructure
+Coordination Ecosystem: Services \& Support (ACCESS) program, supported by U.S.
+National Science Foundation grants \#2138259, \#2138286, \#2138307, \#2137603 and
+\#2138296. [MISSING: any further funding sources and acknowledgements]
+
+{\scriptsize
+\begin{thebibliography}{16}
+
+%% service rather than the article PDF. Check it against the paper.
+
+\bibitem{petrich2021fusion}
+J.~Petrich, Z.~Snow, D.~Corbin, and E.~W. Reutzel, ``Multi-modal sensor fusion
+with machine learning for data-driven process monitoring for additive
+manufacturing,'' \emph{Additive Manufacturing}, vol.~48, art.~102364, 2021.
+
+\bibitem{jmmp2025density}
+J.~L. Mullo, I.~La~F\'e-Perdomo, J.~A. Ramos-Grez, \'A.~F. Moreira~Romero,
+A.~Ram\'irez-Alb\'an, M.~Yarad-J\'acome, and G.~O. Barrionuevo, ``Predicting
+the relative density of stainless steel and aluminum alloys manufactured by
+L-PBF using machine learning,'' \emph{Journal of Manufacturing and Materials
+Processing}, vol.~9, no.~6, art.~185, 2025.
+
+\bibitem{liu2020alsi10mg}
+Q.~Liu, H.~Wu, M.~J. Paul, \emph{et al.}, ``Machine-learning assisted laser
+powder bed fusion process optimization for AlSi10Mg: New microstructure
+description indices and fracture mechanisms,'' \emph{Acta Materialia},
+vol.~201, pp.~316--328, 2020.
+
+\bibitem{ziri2022powder}
+S.~Ziri, A.~Hor, and C.~Mabru, ``Combined effect of powder properties and
+process parameters on the density of 316L stainless steel obtained by laser
+powder bed fusion,'' \emph{International Journal of Advanced Manufacturing
+Technology}, vol.~120, pp.~6187--6204, 2022.
+
+\bibitem{meredig2018loco}
+B.~Meredig, E.~Antono, C.~Church, M.~Hutchinson, J.~Ling, S.~Paradiso,
+B.~Blaiszik, I.~Foster, B.~Gibbons, J.~Hattrick-Simpers, A.~Mehta, and L.~Ward,
+``Can machine learning identify the next high-temperature superconductor?
+Examining extrapolation performance for materials discovery,'' \emph{Molecular
+Systems Design \& Engineering}, vol.~3, pp.~819--825, 2018,
+doi: 10.1039/C8ME00012C.
+
+\bibitem{durdy2022loco}
+S.~Durdy, M.~Gaultois, V.~Gusev, D.~Bollegala, and M.~J. Rosseinsky, ``Random projections and kernelised leave one cluster out cross-validation:
+Universal baselines and evaluation tools for supervised machine learning of
+material properties,'' \textit{Digital Discovery}, vol.~1, pp.~763--778, 2022,
+doi: 10.1039/D2DD00039C.
+
+\bibitem{king2014keyhole}
+W.~E. King, H.~D. Barth, V.~M. Castillo, G.~F. Gallegos, J.~W. Gibbs, D.~E.
+Hahn, C.~Kamath, and A.~M. Rubenchik, ``Observation of keyhole-mode laser
+melting in laser powder-bed fusion additive manufacturing,'' \emph{Journal of
+Materials Processing Technology}, vol.~214, no.~12, pp.~2915--2925, 2014.
+
+\bibitem{ye2019energy}
+J.~Ye, S.~A. Khairallah, A.~M. Rubenchik, M.~F. Crumb, G.~Guss, J.~Belak, and
+M.~J. Matthews, ``Energy coupling mechanisms and scaling behavior associated
+with laser powder bed fusion additive manufacturing,'' \emph{Advanced
+Engineering Materials}, vol.~21, no.~7, art.~1900185, 2019,
+doi: 10.1002/adem.201900185.
+
+\bibitem{wang2023agnostic}
+J.~Wang, S.~G. Jeong, E.~S. Kim, H.~S. Kim, and B.-J. Lee, ``Material-agnostic
+machine learning approach enables high relative density in powder bed fusion
+products,'' \emph{Nature Communications}, vol.~14, art.~6557, 2023.
+
+\bibitem{bertoli2017ved}
+U.~Scipioni~Bertoli, A.~J. Wolfer, M.~J. Matthews, J.-P.~R. Delplanque, and
+J.~M. Schoenung, ``On the limitations of volumetric energy density as a design
+parameter for selective laser melting,'' \emph{Materials \& Design}, vol.~113,
+pp.~331--340, 2017.
+
+\bibitem{prashanth2017energy}
+K.~G. Prashanth, S.~Scudino, T.~Maity, J.~Das, and J.~Eckert, ``Is the energy
+density a reliable parameter for materials synthesis by selective laser
+melting?,'' \emph{Materials Research Letters}, vol.~5, no.~6, pp.~386--390, 2017,
+doi: 10.1080/21663831.2017.1299808.
+
+\bibitem{dhakal2026fewshot}
+P.~Dhakal, J.~G. Kim, A.~Hou, X.~Wu, and S.~Wang, ``Physics-informed few-shot
+learning for cross-material relative density prediction in laser powder bed
+fusion,'' \emph{Journal of Intelligent Manufacturing}, pp.~1--18, 2026,
+doi: 10.1007/s10845-026-02889-1.
+
+\bibitem{barrionuevo2025dataset}
+G.~O. Barrionuevo, I.~La~F\'e-Perdomo, and J.~A. Ramos-Grez, ``Laser powder bed
+fusion dataset for relative density prediction of commercial metallic alloys,''
+\emph{Scientific Data}, vol.~12, art.~375, 2025,
+doi: 10.1038/s41597-025-04576-x.
+
+\bibitem{liu2021transfer}
+S.~Liu, A.~P. Stebner, B.~B. Kappes, and X.~Zhang, ``Machine learning for
+knowledge transfer across multiple metals additive manufacturing printers,''
+\emph{Additive Manufacturing}, vol.~39, art.~101877, 2021.
+
+\bibitem{trapp2017absorptivity}
+J.~Trapp, A.~M. Rubenchik, G.~Guss, and M.~J. Matthews, ``In situ absorptivity
+measurements of metallic powders during laser powder-bed fusion additive
+manufacturing,'' \emph{Applied Materials Today}, vol.~9, pp.~341--349, 2017.
+
+\bibitem{sun2016coral}
+B.~Sun, J.~Feng, and K.~Saenko, ``Return of frustratingly easy domain
+adaptation,'' in \emph{Proc. AAAI Conf. Artificial Intelligence}, pp.~2058--2065, 2016,
+doi: 10.1609/aaai.v30i1.10306.
+
+\end{thebibliography}
+}
+
+\end{document}

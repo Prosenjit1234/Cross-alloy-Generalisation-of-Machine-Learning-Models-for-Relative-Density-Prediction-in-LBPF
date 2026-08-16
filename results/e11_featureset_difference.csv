@@ -1,0 +1,5 @@
+feature_set,log,categoricals,r2_random,r2_material,used_in
+natural scale + categoricals,False,True,0.75,-0.785,Table I
+log scale + categoricals,True,True,0.75,-0.768,-
+"natural scale, no categoricals",False,False,0.652,-0.584,-
+"log scale, no categoricals",True,False,0.652,-0.584,Sec IV-D onward
